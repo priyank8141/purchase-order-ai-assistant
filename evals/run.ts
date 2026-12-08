@@ -42,6 +42,10 @@ interface Result {
   outcome: string;
   answer: string;
   validation: string;
+  /** True if the first answer failed validation and Claude was asked to retry. */
+  retried: boolean;
+  /** Numbers the first attempt was rejected for, and which of those the arithmetic tripwire flagged. */
+  rejected?: { unsupported: string[]; derived?: string[] };
   latencyMs: number;
   inputTokens: number;
   outputTokens: number;
@@ -155,6 +159,8 @@ async function main(): Promise<void> {
         outcome: r.outcome,
         answer: r.answer,
         validation: r.validation.status,
+        retried: r.validation.retried,
+        rejected: (trace?.validation as { firstAttempt?: Result["rejected"] } | null)?.firstAttempt,
         latencyMs: Date.now() - started,
         inputTokens: trace?.inputTokens ?? 0,
         outputTokens: trace?.outputTokens ?? 0,
@@ -171,6 +177,7 @@ async function main(): Promise<void> {
         outcome: "error",
         answer: "",
         validation: "-",
+        retried: false,
         latencyMs: Date.now() - started,
         inputTokens: 0,
         outputTokens: 0,
@@ -188,10 +195,12 @@ async function main(): Promise<void> {
   }
 
   const passed = results.filter((r) => r.passed).length;
+  const retried = results.filter((r) => r.retried).length;
+  const tripwire = results.filter((r) => r.rejected?.derived?.length).length;
   const tokensIn = results.reduce((s, r) => s + r.inputTokens, 0);
   const tokensOut = results.reduce((s, r) => s + r.outputTokens, 0);
   console.log(
-    `\n${passed}/${results.length} passed · ${tokensIn.toLocaleString()} input / ${tokensOut.toLocaleString()} output tokens (excl. judge)`,
+    `\n${passed}/${results.length} passed · ${retried} retried (${tripwire} by the arithmetic tripwire) · ${tokensIn.toLocaleString()} input / ${tokensOut.toLocaleString()} output tokens (excl. judge)`,
   );
 
   mkdirSync(new URL("./results/", import.meta.url), { recursive: true });

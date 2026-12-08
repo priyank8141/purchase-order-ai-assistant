@@ -1,6 +1,6 @@
 import { continueTurn, runAgentTurn, type MessageParam, type TurnDeps, type TurnResult, type Usage } from "./loop";
 import {
-  collectSupportedNumbers,
+  collectSources,
   retryInstruction,
   UNVERIFIED_WARNING,
   validateAnswer,
@@ -8,7 +8,11 @@ import {
 } from "./validate";
 
 export interface VerifiedTurn extends TurnResult {
-  validation: ValidationResult & { retried: boolean };
+  validation: ValidationResult & {
+    retried: boolean;
+    /** What the first attempt was rejected for, when it was retried. */
+    firstAttempt?: Pick<ValidationResult, "unsupported" | "derived">;
+  };
   /** Messages to persist: the turn without the rejected answer or the retry nudge. */
   messagesToSave: MessageParam[];
 }
@@ -34,14 +38,14 @@ export async function runVerifiedTurn(
   }
 
   const check = (turn: TurnResult, runs = turn.toolRuns) =>
-    validateAnswer(turn.answer, collectSupportedNumbers(runs, question, history));
+    validateAnswer(turn.answer, ...collectSources(runs, question, history));
   const firstCheck = check(first);
   if (firstCheck.status !== "unverified") {
     return { ...first, validation: { ...firstCheck, retried: false }, messagesToSave: first.newMessages };
   }
 
   // Retry: same turn, plus a correction. Claude sees its rejected answer and why.
-  const nudge: MessageParam = { role: "user", content: retryInstruction(firstCheck.unsupported) };
+  const nudge: MessageParam = { role: "user", content: retryInstruction(firstCheck.unsupported, firstCheck.derived) };
   const retryInput = [...first.newMessages, nudge];
   const retry = await continueTurn(history, retryInput, deps);
 
@@ -52,13 +56,17 @@ export async function runVerifiedTurn(
   const messagesToSave = [...first.newMessages.slice(0, -1), ...retryNew];
   const usage = sumUsage(first.usage, retry.usage);
   const base = { ...retry, toolRuns: allRuns, usage, modelCalls: first.modelCalls + retry.modelCalls, messagesToSave };
+  const firstAttempt = { unsupported: firstCheck.unsupported, derived: firstCheck.derived };
 
   if (retry.outcome !== "answered") {
-    return { ...base, validation: { status: "not_applicable", unsupported: [], checked: 0, retried: true } };
+    return {
+      ...base,
+      validation: { status: "not_applicable", unsupported: [], checked: 0, retried: true, firstAttempt },
+    };
   }
   const retryCheck = check(retry, allRuns);
   const answer = retryCheck.status === "unverified" ? `${retry.answer}\n\n${UNVERIFIED_WARNING}` : retry.answer;
-  return { ...base, answer, validation: { ...retryCheck, retried: true } };
+  return { ...base, answer, validation: { ...retryCheck, retried: true, firstAttempt } };
 }
 
 function sumUsage(a: Usage, b: Usage): Usage {

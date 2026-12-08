@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ClaudeSettings } from "@/agent/claude";
 import type { MessageParam, TurnDeps } from "@/agent/loop";
 import {
+  collectSources,
   collectSupportedNumbers,
   extractNumbers,
   isSupported,
@@ -124,6 +125,190 @@ describe("validateAnswer", () => {
   });
 });
 
+describe("validateAnswer: self-computed number that coincides with an unrelated value", () => {
+  // Realistic shape of list_purchase_orders output. The supplier happens to have
+  // supplier_id 4, so a 4 is present in the tool results but means nothing here.
+  const order = (n: number, due: string) => ({
+    po_number: `PO-2026-00${40 + n}`,
+    supplier_id: 4,
+    supplier_name: "Pacific Rim Electronics",
+    status: "delivered",
+    order_date: "2026-08-01",
+    expected_delivery_date: due,
+    delivered_date: "2026-11-01",
+    total_amount: `${1000 + n}.00`,
+    currency: "USD",
+  });
+  const allLate = run(
+    {
+      total_count: 6,
+      returned: 6,
+      orders: [
+        order(1, "2026-08-20"),
+        order(2, "2026-09-02"),
+        order(3, "2026-09-15"),
+        order(4, "2026-09-28"),
+        order(5, "2026-10-05"),
+        order(6, "2026-10-19"),
+      ],
+    },
+    { supplier_id: 4, status: "delivered" },
+  );
+  const dueThisQuarter = run(
+    { total_count: 2, returned: 2, orders: [order(5, "2026-10-05"), order(6, "2026-10-19")] },
+    { supplier_id: 4, status: "delivered", date_from: "2026-10-01", date_to: "2026-12-31" },
+  );
+
+  it("flags 'the other 4' when 4 is the model's own subtraction (6 - 2)", () => {
+    const supported = collectSupportedNumbers(
+      [allLate, dueThisQuarter],
+      "and how many of those were due this quarter?",
+    );
+    const r = validateAnswer("Only 2 of these 6 were due this quarter; the other 4 were due earlier.", supported);
+    expect(r.status).toBe("unverified");
+    expect(r.unsupported).toEqual(["4"]);
+  });
+});
+
+describe("validateAnswer: arithmetic tripwire", () => {
+  // In a + b = c among the answer's numbers, a and b (the parts) must each match
+  // a real value field. c (the total) may be any supported number, e.g. a row count.
+  const check = (answer: string, runs: ToolRun[], question = "q") =>
+    validateAnswer(answer, ...collectSources(runs, question));
+
+  it("flags a part that is only backed by a row count", () => {
+    // 4 exists only as the length of `items`, so "the other 4" is really 6 - 2.
+    const runs = [run({ total_count: 6, due_this_quarter_count: 2, items: ["a", "b", "c", "d"] })];
+    const r = check("Only 2 of these 6 were due this quarter; the other 4 were due earlier.", runs);
+    expect(r).toMatchObject({ status: "unverified", unsupported: ["4"], derived: ["4"] });
+  });
+
+  it("flags a part that is only backed by a tool input or the question", () => {
+    const runs = [run({ total_count: 6, due_this_quarter_count: 2 }, { limit: 4 })];
+    expect(check("2 of 6 were due this quarter, 4 earlier.", runs).derived).toEqual(["4"]);
+    expect(
+      check("2 of 6 were due this quarter, 4 earlier.", [run({ total_count: 6, due_this_quarter_count: 2 })], "top 4?")
+        .derived,
+    ).toEqual(["4"]);
+  });
+
+  it("passes when the total is only a row count and the parts are real fields", () => {
+    const orders = Array.from({ length: 6 }, (_, i) => ({ po_number: `PO-2026-000${i}` }));
+    const runs = [run({ orders, due_this_quarter_count: 2, due_earlier_count: 4 })];
+    expect(check("Showing 6 orders: 2 due this quarter, 4 earlier.", runs)).toMatchObject({
+      status: "verified",
+      unsupported: [],
+    });
+  });
+
+  it("passes a breakdown where every number is a real field", () => {
+    const runs = [run({ total_count: 25, by_status: { approved: 10, draft: 15 } })];
+    expect(check("25 orders: 10 approved and 15 draft.", runs).status).toBe("verified");
+  });
+
+  it("passes when the total comes from an earlier turn and the parts from this turn", () => {
+    const history: MessageParam[] = [
+      { role: "user", content: "how many late?" },
+      { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "count_purchase_orders", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: '{"total_count":6}' }] },
+    ];
+    const runs = [run({ due_this_quarter_count: 2, due_earlier_count: 4 })];
+    expect(
+      validateAnswer("Of those 6, 2 were due this quarter and 4 earlier.", ...collectSources(runs, "q", history))
+        .status,
+    ).toBe("verified");
+  });
+
+  it("flags the real 'other 4' answer, where 2 and 4 only match an earlier turn's fields", () => {
+    // Stored conversation from an eval run. Turn 1 (delivery summary) returned
+    // delivered_late: 4 for all suppliers and overdue_open: 2 for Pacific Rim.
+    // Turn 2 counted 6 overdue Pacific Rim orders; nothing in it says 2 or 4.
+    const history: MessageParam[] = [
+      { role: "user", content: "Which supplier had the most late deliveries this quarter?" },
+      { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "get_delivery_summary", input: {} }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            content: JSON.stringify({
+              delivered: 27,
+              delivered_late: 4,
+              by_supplier: [{ supplier_id: 16, delivered: 5, delivered_late: 3, overdue_open: 2 }],
+            }),
+          },
+        ],
+      },
+    ];
+    const runs = [
+      run(
+        { total_count: 6, by_status: { approved: 3, partially_delivered: 3, delivered: 0 } },
+        { supplier_id: 16, overdue_delivery: true },
+      ),
+    ];
+    const answer =
+      "Pacific Rim Electronics has 6 orders that are overdue for delivery.\n\n| Status | Orders |\n|---|---|\n" +
+      "| Approved, nothing received yet | 3 |\n| Partially delivered | 3 |\n\n" +
+      "Only 2 of these 6 were due this quarter. The other 4 were due before October 1.";
+    const r = validateAnswer(
+      answer,
+      ...collectSources(runs, "How many orders from that supplier are still overdue?", history),
+    );
+    expect(r).toMatchObject({ status: "unverified", unsupported: ["2", "4"], derived: ["2", "4"] });
+  });
+
+  it("does not pair a restated earlier number with unrelated numbers in other paragraphs", () => {
+    // Stored answer: "1 late delivery" restates turn 1's delivered_late: 1 for ABC.
+    // 1 + 2 = 3 and 1 + 11 = 12 are coincidences across paragraphs.
+    const history: MessageParam[] = [
+      { role: "user", content: "Which supplier had the most late deliveries?" },
+      { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "get_delivery_summary", input: {} }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            content: '{"by_supplier":[{"delivered_late":3},{"delivered_late":1}]}',
+          },
+        ],
+      },
+    ];
+    const runs = [
+      run({ delivery: { days_late: 12 } }),
+      run({ delivery: { days_late: 11 } }),
+      run({ delivery: { days_late: 2 } }),
+    ];
+    const answer =
+      "**2** of Pacific Rim Electronics' 3 late deliveries this quarter arrived more than a week late.\n\n" +
+      "| PO | Days late |\n|---|---|\n| PO-2026-0168 | 12 |\n| PO-2026-0179 | 11 |\n| PO-2026-0205 | 2 |\n\n" +
+      "ABC Traders Pvt Ltd also had 1 late delivery this quarter.";
+    expect(
+      validateAnswer(answer, ...collectSources(runs, "How many of those were more than a week late?", history)),
+    ).toMatchObject({
+      status: "verified",
+      unsupported: [],
+    });
+  });
+
+  it("only compares numbers of the same kind", () => {
+    // 2 + 4 = 6, but 4% is a rate, not a count of orders.
+    const runs = [run({ total_count: 6, late_count: 2 }, { limit: 4 })];
+    expect(check("6 orders, 2 late, which moved the rate by 4%.", runs).derived).toBeUndefined();
+  });
+
+  it("does not use zero to form a triple", () => {
+    const runs = [run({ overdue_count: 0, total_count: 4 }, { limit: 4 })];
+    expect(check("4 orders, 0 overdue, top 4 shown.", runs).status).toBe("verified");
+  });
+
+  it("no longer accepts ids as support", () => {
+    const runs = [run({ supplier_id: 17, total_count: 3 }, { supplier_id: 17 })];
+    expect(check("There are 17 open orders.", runs).unsupported).toEqual(["17"]);
+  });
+});
+
 describe("runVerifiedTurn", () => {
   const settings: ClaudeSettings = { model: "m", effort: "medium", refusalFallback: false };
   const ctx: ToolContext = { role: "accounts", today: "2026-11-15", currency: "USD", db: {} as ToolContext["db"] };
@@ -178,6 +363,35 @@ describe("runVerifiedTurn", () => {
     expect(r.validation).toMatchObject({ status: "unverified", retried: true, unsupported: ["41"] });
     expect(r.answer).toContain(UNVERIFIED_WARNING);
     expect(r.messagesToSave.map((m) => m.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("retries when a number is the model's own arithmetic, naming it", async () => {
+    const client = new FakeClaude([
+      reply("tool_use", toolUse("list_purchase_orders", {})),
+      reply("end_turn", text("Only 2 of these 6 were due this quarter; the other 4 were due earlier.")),
+      reply("end_turn", text("Only 2 of these 6 were due this quarter.")),
+    ]);
+    const arithmeticRun = async (name: string, input: unknown): Promise<ToolRun> => ({
+      name,
+      input,
+      ok: true,
+      output: { total_count: 6, due_this_quarter_count: 2, items: ["a", "b", "c", "d"] },
+      durationMs: 1,
+    });
+    const r = await runVerifiedTurn([], "of those, how many were due this quarter?", {
+      client,
+      settings,
+      ctx,
+      runTool: arithmeticRun,
+    });
+    expect(r.validation).toMatchObject({
+      status: "verified",
+      retried: true,
+      firstAttempt: { unsupported: ["4"], derived: ["4"] },
+    });
+    const nudge = JSON.stringify(client.requests[2]!.messages.at(-1)!.content);
+    expect(nudge).toContain("4");
+    expect(nudge).toContain("calculated");
   });
 
   it("does not validate clarification turns", async () => {

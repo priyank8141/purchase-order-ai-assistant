@@ -15,7 +15,7 @@ Ask plain-English questions about purchase orders. Claude answers by calling rea
   </tr>
 </table>
 
-> **Latest eval: 20/20 passed** · `claude-opus-5-5`, effort `medium` · 2026-11-24 ([details](#evals))
+> **Latest eval: 20/20 passed** · `claude-opus-5-5`, effort `medium` · 2026-12-07 ([details](#evals))
 
 ## Why this exists
 
@@ -109,19 +109,25 @@ The first layer keeps the model honest. The second still holds if the first is b
 
 If no candidate clears that rule, the result is ambiguous and the assistant must ask. Every other tool takes `supplier_id`.
 
-**How validation works.** Every number in the answer is extracted, ignoring PO numbers, dates, years, quarters, list markers and names like `M12`. It must match a number Claude was actually given: tool outputs (including amounts like `"10930.60"`), row counts, tool inputs, the user's question, or earlier turns' tool results. Matching allows rounding to the precision written, so `87.3` may appear as "87%". On a mismatch Claude gets one retry naming the bad numbers. That retry message is never saved to memory.
+**How validation works.** Every number in the answer is extracted, ignoring PO numbers, dates, years, quarters, list markers and names like `M12`. It must match a number Claude was actually given: tool outputs (including amounts like `"10930.60"`), row counts, tool inputs, the user's question, or earlier turns' tool results. IDs (`supplier_id: 4`) are labels, not quantities, so they never count as support. Matching allows rounding to the precision written, so `87.3` may appear as "87%".
+
+**Arithmetic tripwire.** "Appears somewhere" isn't enough when a number looks computed. If the answer contains a + b = c (same kind of number, none of them zero) with a and b in the same paragraph, then a and b must each be a real value field from **this turn's** tool results. The total c may come from anywhere supported, such as a row count or an earlier turn's count.
+
+On a mismatch Claude gets one retry naming the bad numbers. That retry message is never saved to memory.
 
 **Validation limits.**
 
-- It catches invented and self-computed numbers, but not a correct number with the wrong label.
-- It's fooled by coincidences. In one eval answer Claude wrote "the other 4", computed as 6 − 2, and it passed because a 4 happened to appear elsewhere in the tool results.
-- Numbers written as words ("three") aren't checked.
+- **Fixed:** the "other 4" case. Claude once wrote "only 2 of these 6 were due this quarter; the other 4 were due earlier". The 4 was its own 6 − 2, and it passed only because the previous turn's tool result had an unrelated `delivered_late: 4`. The tripwire now flags it, and replaying all 59 stored answers flagged both real occurrences and no other answer.
+- **Still missed:** a correct number with the wrong label.
+- **Still missed:** a coincidence the tripwire can't see. That includes a computed total that happens to equal a row count, a computed number with no a + b = c in the answer (e.g. "about 50"), and parts split across paragraphs.
+- **Imprecise:** the tripwire can't tell which part was computed, so it names both. In the "other 4" answer, the correctly restated 2 is flagged too, and the retry may drop it.
+- **Not checked:** numbers written as words ("three").
 
 Treat validation as a strong guardrail, not proof.
 
 <img src="docs/images/slide-07.png" alt="The answer 'only 2 of these 6 were due this quarter; the other 4 were due earlier' passed validation, although 4 was the model's own subtraction" width="360">
 
-_The lesson came from a passing answer: "4" was the model's own math, and it passed only because a 4 appeared elsewhere in the data._
+_The lesson came from a passing answer: "4" was the model's own math, and it passed only because a 4 appeared elsewhere in the data. The arithmetic tripwire now catches it._
 
 **Other choices.**
 
@@ -148,14 +154,14 @@ npm run dev                   # http://localhost:3000
 
 Other commands:
 
-| Command                           | What it does                                                   |
-| --------------------------------- | -------------------------------------------------------------- |
-| `npm test`                        | 99 unit and DB tests, using a fake Claude client (no API cost) |
-| `npm run chat -- warehouse`       | Chat in the terminal as a role                                 |
-| `npm run eval -- --dry-run`       | Shows eval expected values from SQL (no API cost)              |
-| `npm run eval`                    | Runs the eval suite against Claude                             |
-| `npm run db:reset`                | Drops everything, then re-migrates and re-seeds                |
-| `npm run lint` / `npm run format` | ESLint / Prettier                                              |
+| Command                           | What it does                                                    |
+| --------------------------------- | --------------------------------------------------------------- |
+| `npm test`                        | 111 unit and DB tests, using a fake Claude client (no API cost) |
+| `npm run chat -- warehouse`       | Chat in the terminal as a role                                  |
+| `npm run eval -- --dry-run`       | Shows eval expected values from SQL (no API cost)               |
+| `npm run eval`                    | Runs the eval suite against Claude                              |
+| `npm run db:reset`                | Drops everything, then re-migrates and re-seeds                 |
+| `npm run lint` / `npm run format` | ESLint / Prettier                                               |
 
 Environment variables are documented in [.env.example](.env.example). The model is always read from `ANTHROPIC_MODEL`.
 
@@ -179,7 +185,7 @@ npm run eval -- --model claude-sonnet-5-5 --effort low
 
 Results print as a table and are saved to `evals/results/<timestamp>.json`.
 
-**Latest run:** 20/20 on `claude-opus-5-5` (effort `medium`), 2026-11-24. It used 184k input tokens (most served from cache) and 4.7k output tokens, and each question took 2–12 seconds. An earlier run on 2026-11-21 also scored 20/20.
+**Latest run:** 20/20 on `claude-opus-5-5` (effort `medium`), 2026-12-07, with the arithmetic tripwire on. No answer needed a retry. It used 184k input tokens (most served from cache) and 4.8k output tokens, and each question took 2–10 seconds. Earlier runs on 2026-11-21 and 2026-11-24 also scored 20/20. Results record whether each answer was retried and what the first attempt was rejected for.
 
 <img src="docs/images/slide-06.png" alt="Terminal output of the eval run: all 20 questions PASS, 20/20 passed" width="360">
 
