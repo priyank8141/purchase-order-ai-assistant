@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatResponse } from "@/agent/chat";
+import { ProposalCard } from "./ProposalCard";
 
 /** Shows the "How I got this" panel (tool calls behind each answer). Set to false to hide it. */
 const SHOW_HOW_I_GOT_THIS = true;
@@ -19,9 +20,13 @@ export function AssistantMessage({
   const options = response.clarification?.options ?? [];
   return (
     <div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-zinc-200 bg-white px-4 py-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="answer text-[15px] leading-relaxed">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{response.answer}</ReactMarkdown>
-      </div>
+      {response.proposal ? (
+        <ProposalCard proposal={response.proposal} />
+      ) : (
+        <div className="answer text-[15px] leading-relaxed">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{response.answer}</ReactMarkdown>
+        </div>
+      )}
 
       {options.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">

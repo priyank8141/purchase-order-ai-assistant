@@ -43,6 +43,7 @@ async function main(): Promise<void> {
       conversationId = r.conversationId;
       console.log(`\nassistant> ${r.answer}`);
       if (r.clarification?.options.length) console.log(`  options: ${r.clarification.options.join(" | ")}`);
+      if (r.proposal) console.log("  (confirming needs the web UI; this script only proposes)");
       for (const t of r.toolCalls) console.log(`  · ${t.name} ${JSON.stringify(t.input)} -> ${t.summary}`);
       const v = r.validation;
       const retried = v.retried ? ", retried" : "";
