@@ -213,7 +213,7 @@ npm run eval -- --model claude-sonnet-5-5 --effort low
 
 Results print as a table and are saved to `evals/results/<timestamp>.json`.
 
-**Latest run:** 27/27 on `claude-opus-5-5` (effort `medium`), 2026-12-14. One answer was retried: the arithmetic tripwire rejected a self-computed number, and the second attempt passed. The run used 251k input tokens (most served from cache) and 6.1k output tokens, and each question took 1–20 seconds. The first 20 questions also scored 20/20 on 2026-11-21, 2026-11-24 and 2026-12-07 (the screenshot below is from an earlier run). Results record whether each answer was retried and what the first attempt was rejected for.
+**Latest run:** 27/27 on `claude-opus-5-5` (effort `medium`), 2026-12-14. One answer was retried: the arithmetic tripwire rejected a self-computed number, and the second attempt passed. The run used 251k input tokens (including cached ones) and 6.1k output tokens, and each question took 1–20 seconds. The first 20 questions also scored 20/20 on 2026-11-21, 2026-11-24 and 2026-12-07 (the screenshot below is from an earlier run). Results record whether each answer was retried and what the first attempt was rejected for.
 
 <img src="docs/images/slide-06.png" alt="Terminal output of the eval run: all 20 questions PASS, 20/20 passed" width="360">
 
