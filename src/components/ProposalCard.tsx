@@ -4,11 +4,12 @@ import { useState } from "react";
 import type { ActionStatus, Decision, DecisionResult, ProposalView } from "@/agent/actions";
 import { formatDate } from "@/lib/dates";
 
-const FINAL: Record<Exclude<ActionStatus, "pending">, { title: string; className: string }> = {
-  confirmed: { title: "✓ Updated", className: "text-emerald-700 dark:text-emerald-400" },
-  cancelled: { title: "Cancelled", className: "text-zinc-600 dark:text-zinc-400" },
-  expired: { title: "Expired", className: "text-amber-700 dark:text-amber-400" },
-  stale: { title: "Changed since proposal", className: "text-amber-700 dark:text-amber-400" },
+const FINAL_STYLE: Record<ActionStatus, string> = {
+  pending: "",
+  confirmed: "text-emerald-700 dark:text-emerald-400",
+  cancelled: "text-zinc-600 dark:text-zinc-400",
+  expired: "text-amber-700 dark:text-amber-400",
+  stale: "text-amber-700 dark:text-amber-400",
 };
 
 /** A change waiting for a person. The buttons call plain API routes; the model is not involved. */
@@ -33,8 +34,6 @@ export function ProposalCard({ proposal }: { proposal: ProposalView }) {
     }
   }
 
-  const final = result && result.status !== "pending" ? FINAL[result.status] : undefined;
-
   return (
     <section aria-label={`Proposed change to ${proposal.poNumber}`} className="min-w-72 text-[15px]">
       <h2 className="font-semibold">Change expected delivery date?</h2>
@@ -53,9 +52,10 @@ export function ProposalCard({ proposal }: { proposal: ProposalView }) {
       </dl>
 
       <div className="mt-3 text-sm" aria-live="polite">
-        {final ? (
-          <p>
-            <strong className={final.className}>{final.title}.</strong> {result!.message}
+        {result ? (
+          <p className={`font-medium ${FINAL_STYLE[result.status]}`}>
+            {result.status === "confirmed" && "✓ "}
+            {result.message}
           </p>
         ) : (
           <>

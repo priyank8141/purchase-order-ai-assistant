@@ -133,7 +133,6 @@ export default async function LogsPage() {
                 <th className="px-3 py-2">Expected delivery</th>
                 <th className="px-3 py-2">Reason</th>
                 <th className="px-3 py-2">Decision</th>
-                <th className="px-3 py-2">Decided</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -145,16 +144,14 @@ export default async function LogsPage() {
                   <td className="whitespace-nowrap px-3 py-2">
                     {formatDate(a.oldValue)} → {formatDate(a.newValue)}
                   </td>
-                  <td className="max-w-xs break-words px-3 py-2">
+                  <td className="min-w-40 max-w-xs break-words px-3 py-2">
                     {a.reason ?? <span className="text-zinc-400">not given</span>}
                   </td>
                   <td className="px-3 py-2">
                     {/* Expiry is only recorded on a click, so an untouched old proposal still says "pending" in the table. */}
                     {a.status === "pending" && a.expiresAt <= new Date() ? "expired" : a.status}
+                    {a.decidedAt && <div className="text-xs text-zinc-500">{shortTime(a.decidedAt)}</div>}
                     {a.error && <div className="text-xs text-zinc-500">{a.error}</div>}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
-                    {a.decidedAt ? shortTime(a.decidedAt) : "-"}
                   </td>
                 </tr>
               ))}
