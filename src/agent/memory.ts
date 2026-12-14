@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { asc, eq } from "drizzle-orm";
-import { appDb } from "../db/client";
+import { appDb, type Db } from "../db/client";
 import { conversations, messages } from "../db/schema";
 import type { MessageParam } from "./loop";
 import type { Role } from "./roles";
@@ -101,9 +101,19 @@ export async function loadHistory(conversationId: string): Promise<MessageParam[
   return prepareHistory(rows.map((r) => ({ role: r.role, content: r.content }) as MessageParam));
 }
 
-export async function saveMessages(conversationId: string, turn: MessageParam[]): Promise<void> {
+/** A transaction on the app connection, or the connection itself. */
+export type AppTx = Pick<Db, "select" | "insert" | "update" | "transaction">;
+
+export async function saveMessages(conversationId: string, turn: MessageParam[], db: AppTx = appDb()): Promise<void> {
   if (turn.length === 0) return;
-  await appDb()
-    .insert(messages)
-    .values(turn.map((m) => ({ conversationId, role: m.role, content: m.content })));
+  await db.transaction(async (tx) => {
+    // A chat turn and a Confirm click can save at the same moment. Locking the
+    // conversation keeps each group of messages together, so roles still alternate.
+    await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .for("update");
+    await tx.insert(messages).values(turn.map((m) => ({ conversationId, role: m.role, content: m.content })));
+  });
 }

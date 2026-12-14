@@ -1,4 +1,6 @@
+import { appDb } from "../db/client";
 import { toolContextFor } from "../tools/index";
+import { createPendingAction, type ProposalView } from "./actions";
 import { anthropicClient, claudeSettings, type ClaudeClient } from "./claude";
 import type { Clarification, TurnOutcome } from "./loop";
 import { createConversation, getConversation, loadHistory, saveMessages } from "./memory";
@@ -21,6 +23,8 @@ export interface ChatResponse {
   outcome: TurnOutcome;
   answer: string;
   clarification?: Clarification;
+  /** A saved change waiting for the user's Confirm or Cancel. Nothing has been written to the order. */
+  proposal?: ProposalView;
   toolCalls: ToolCallTrace[];
   validation: { status: ValidationStatus; retried: boolean; unsupported: string[] };
   traceId: number;
@@ -56,7 +60,11 @@ export async function handleChat(req: ChatRequest, client: ClaudeClient = anthro
 
   try {
     const turn = await runVerifiedTurn(history, message, deps);
-    await saveMessages(conversation.id, turn.messagesToSave);
+    // One transaction: memory never says "proposed" without a proposal the user can confirm.
+    const proposal = await appDb().transaction(async (tx) => {
+      await saveMessages(conversation.id, turn.messagesToSave, tx);
+      return turn.proposal && (await createPendingAction(tx, conversation.id, turn.proposal));
+    });
     const toolCalls = toToolCallTraces(turn.toolRuns);
     const { status, retried, unsupported } = turn.validation;
     const traceId = await recordTrace({
@@ -75,6 +83,7 @@ export async function handleChat(req: ChatRequest, client: ClaudeClient = anthro
       outcome: turn.outcome,
       answer: turn.answer,
       clarification: turn.clarification,
+      proposal,
       toolCalls,
       validation: { status, retried, unsupported },
       traceId,
