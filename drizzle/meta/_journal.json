@@ -15,6 +15,13 @@
       "when": 1795258065998,
       "tag": "0001_trace_validation",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797255041996,
+      "tag": "0002_write_actions",
+      "breakpoints": true
     }
   ]
 }

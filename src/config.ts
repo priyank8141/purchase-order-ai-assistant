@@ -29,3 +29,7 @@ export function databaseUrl(): string {
 export function readonlyDatabaseUrl(): string {
   return requireEnv("DATABASE_URL_READONLY");
 }
+
+export function writerDatabaseUrl(): string {
+  return requireEnv("DATABASE_URL_WRITER");
+}
