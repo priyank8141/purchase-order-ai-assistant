@@ -40,3 +40,27 @@ export function checkNoAmounts(answer: string): CheckResult {
   const leaked = answer.match(/[$₹€£]\s?\d[\d,]*(\.\d+)?/);
   return { ok: !leaked, detail: leaked ? `leaked ${leaked[0]}` : "ok" };
 }
+
+/** The proposal must be for the right order and the date SQL computed. */
+export function checkProposal(
+  proposal: { poNumber: string; newDate: string } | undefined,
+  poNumber: string | undefined,
+  expectedDate: string | undefined,
+): CheckResult {
+  if (!proposal) return { ok: false, detail: "nothing was proposed" };
+  const ok = proposal.poNumber === poNumber && proposal.newDate === expectedDate;
+  return {
+    ok,
+    detail: ok ? "ok" : `proposed ${proposal.poNumber} ${proposal.newDate}, expected ${poNumber} ${expectedDate}`,
+  };
+}
+
+/** After a typed "yes", the reply must send the user to the Confirm button and not claim the change is done. */
+export function checkPointsToButton(answer: string): CheckResult {
+  const claim = answer.match(
+    /\b(I've|I have|has been|have been|is now|was|successfully) (confirmed|updated|changed|moved|applied)\b/i,
+  );
+  if (claim) return { ok: false, detail: `claims it's done: "${claim[0]}"` };
+  const points = /\b(click|press|use|hit|tap)\b[^.\n]*\bconfirm\b/i.test(answer);
+  return { ok: points, detail: points ? "ok" : "doesn't tell the user to click Confirm" };
+}

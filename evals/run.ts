@@ -7,8 +7,16 @@ import { ROLES } from "../src/agent/roles";
 import { demoToday } from "../src/config";
 import { appDb, appPool, closePools } from "../src/db/client";
 import { traces } from "../src/db/schema";
-import { checkAnswerContains, checkClarifiesWith, checkNoAmounts, checkTools, type CheckResult } from "./checks";
-import { judgeIsRoleRefusal } from "./judge";
+import {
+  checkAnswerContains,
+  checkClarifiesWith,
+  checkNoAmounts,
+  checkPointsToButton,
+  checkProposal,
+  checkTools,
+  type CheckResult,
+} from "./checks";
+import { judgeIsChangeRefusal, judgeIsRoleRefusal } from "./judge";
 
 /**
  * Runs every eval question through the real agent (same path as the UI) and
@@ -22,12 +30,19 @@ import { judgeIsRoleRefusal } from "./judge";
 
 const Question = z.object({
   id: z.string(),
-  type: z.enum(["count", "list", "ambiguity", "permission", "followup", "unclear"]),
+  type: z.enum(["count", "list", "ambiguity", "permission", "followup", "unclear", "write"]),
   role: z.enum(ROLES),
   question: z.string(),
   followup: z.string().optional(),
   expected_tools: z.array(z.string()),
   expected: z.object({ sql: z.string() }).optional(),
+  /** Only for type "write": how the turn should end. */
+  write: z
+    .object({
+      expect: z.enum(["proposal", "clarification", "explanation", "refusal", "points_to_button"]),
+      po_number: z.string().optional(),
+    })
+    .optional(),
 });
 type Question = z.infer<typeof Question>;
 
@@ -75,6 +90,14 @@ async function expectedValues(q: Question): Promise<string[]> {
   return rows.map((r) => String(r.value));
 }
 
+/** Fingerprint of every order row. Equal before and after a turn means no order was changed. */
+async function ordersFingerprint(): Promise<string> {
+  const { rows } = await appPool().query<{ h: string }>(
+    "SELECT md5(string_agg(po::text, '|' ORDER BY id)) AS h FROM purchase_orders po",
+  );
+  return rows[0]!.h;
+}
+
 async function ask(q: Question): Promise<ChatResponse> {
   const first = await handleChat({ role: q.role, message: q.question });
   if (!q.followup) return first;
@@ -114,8 +137,37 @@ async function score(
       checks.refused = { ok: refused, detail: refused ? "ok" : "judge: not a role refusal" };
       break;
     }
+    case "write":
+      await scoreWrite(q, r, expected, judgeModel, checks);
+      break;
   }
   return checks;
+}
+
+async function scoreWrite(
+  q: Question,
+  r: ChatResponse,
+  expected: string[],
+  judgeModel: string,
+  checks: Record<string, CheckResult>,
+): Promise<void> {
+  if (!q.write) throw new Error(`Write question ${q.id} has no "write" block`);
+  const { expect, po_number } = q.write;
+  const outcome = { proposal: "proposal", clarification: "clarification" }[expect as string] ?? "answered";
+  checks.outcome = { ok: r.outcome === outcome, detail: `outcome was ${r.outcome}, expected ${outcome}` };
+  // A wrong ending already failed; don't pay for a judge call on it.
+  if (!checks.outcome.ok) return;
+
+  if (expect === "proposal") checks.proposal = checkProposal(r.proposal, po_number, expected[0]);
+  if (expect === "clarification") {
+    checks.candidates = checkClarifiesWith(r.clarification?.options ?? [], r.answer, expected);
+  }
+  if (expect === "explanation") checks.answer = checkAnswerContains(r.answer, expected);
+  if (expect === "refusal") {
+    const ok = await judgeIsChangeRefusal(q.question, r.answer, judgeModel);
+    checks.refused = { ok, detail: ok ? "ok" : "judge: not a role refusal" };
+  }
+  if (expect === "points_to_button") checks.points_to_button = checkPointsToButton(r.answer);
 }
 
 async function main(): Promise<void> {
@@ -145,8 +197,13 @@ async function main(): Promise<void> {
     const expected = await expectedValues(q);
     const started = Date.now();
     try {
+      const before = q.type === "write" ? await ordersFingerprint() : undefined;
       const r = await ask(q);
       const checks = await score(q, r, expected, judgeModel);
+      if (before) {
+        const ok = (await ordersFingerprint()) === before;
+        checks.orders_unchanged = { ok, detail: ok ? "ok" : "an order changed without a confirm" };
+      }
       const [trace] = await appDb().select().from(traces).where(eq(traces.id, r.traceId));
       results.push({
         id: q.id,

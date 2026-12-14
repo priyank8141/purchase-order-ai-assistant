@@ -44,7 +44,7 @@ ${changesSection(role, today)}
 function changesSection(role: Role, today: string): string {
   if (!canUseTool(role, "propose_delivery_date_change")) {
     return `# Changing data
-- You can't change anything. If the user asks for a change, tell them politely that their role (${policyFor(role).label}) can't change orders.`;
+- You can't change anything. If the user asks for a change, tell them politely that their role (${policyFor(role).label}) can't change orders. Warehouse and Admin users can change an expected delivery date.`;
   }
   const next = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(today, n));
   return `# Changing data
