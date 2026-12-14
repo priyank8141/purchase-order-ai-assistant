@@ -12,6 +12,7 @@ import { getPurchaseOrderDetails } from "./getPurchaseOrderDetails";
 import { getSupplierSummary } from "./getSupplierSummary";
 import { listPurchaseOrders } from "./listPurchaseOrders";
 import { isToolName, TOOL_NAMES, type ToolName } from "./names";
+import { proposeDeliveryDateChange } from "./proposeDeliveryDateChange";
 import { searchSuppliers } from "./searchSuppliers";
 
 const REGISTRY: Record<ToolName, RegisteredTool> = {
@@ -23,10 +24,11 @@ const REGISTRY: Record<ToolName, RegisteredTool> = {
   get_payment_dues: getPaymentDues,
   get_delivery_summary: getDeliverySummary,
   ask_clarification: askClarification,
+  propose_delivery_date_change: proposeDeliveryDateChange,
 };
 
 /** Tools whose call ends the turn: the loop shows their output to the user instead of calling Claude again. */
-export const TERMINAL_TOOLS: ReadonlySet<ToolName> = new Set(["ask_clarification"]);
+export const TERMINAL_TOOLS: ReadonlySet<ToolName> = new Set(["ask_clarification", "propose_delivery_date_change"]);
 
 /**
  * Layer 1 of permissions: Claude only ever sees the tools its role may use.

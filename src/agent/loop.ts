@@ -1,7 +1,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ToolContext } from "../tools/defineTool";
 import { runTool as defaultRunTool, TERMINAL_TOOLS, toolDefinitionsForRole, type ToolRun } from "../tools/index";
-import { isToolName } from "../tools/names";
+import type { DeliveryDateProposal } from "../tools/proposeDeliveryDateChange";
+import { formatDate } from "../lib/dates";
+import { isToolName, type ToolName } from "../tools/names";
 import { baseRequest, type ClaudeClient, type ClaudeSettings, type Message } from "./claude";
 import { buildSystemPrompt } from "./systemPrompt";
 
@@ -30,13 +32,15 @@ export interface Clarification {
   options: string[];
 }
 
-export type TurnOutcome = "answered" | "clarification" | "tool_limit" | "refusal" | "max_tokens";
+export type TurnOutcome = "answered" | "clarification" | "proposal" | "tool_limit" | "refusal" | "max_tokens";
 
 export interface TurnResult {
   outcome: TurnOutcome;
   /** Text to show the user (the clarifying question for clarification turns). */
   answer: string;
   clarification?: Clarification;
+  /** A validated change for the user to confirm. Nothing has been written. */
+  proposal?: DeliveryDateProposal;
   /** Every message produced this turn, starting with the user's question. Persist all of them. */
   newMessages: MessageParam[];
   toolRuns: ToolRun[];
@@ -88,10 +92,14 @@ export async function continueTurn(
   let modelCalls = 0;
   let toolRounds = 0;
 
-  const finish = (outcome: TurnOutcome, answer: string, clarification?: Clarification): TurnResult => ({
+  const finish = (
+    outcome: TurnOutcome,
+    answer: string,
+    extra: Pick<TurnResult, "clarification" | "proposal"> = {},
+  ): TurnResult => ({
     outcome,
     answer,
-    clarification,
+    ...extra,
     newMessages,
     toolRuns,
     usage,
@@ -134,7 +142,10 @@ export async function continueTurn(
     toolRounds++;
 
     // Run this round's tools concurrently, then return ALL results in ONE user message.
-    const runs = await Promise.all(toolUses.map((t) => runTool(t.name, t.input, ctx)));
+    const blocked = proposalConflict(toolUses);
+    const runs = await Promise.all(
+      toolUses.map((t) => (blocked && t.name === PROPOSE ? blockedRun(t, blocked) : runTool(t.name, t.input, ctx))),
+    );
     toolRuns.push(...runs);
     newMessages.push({
       role: "user",
@@ -144,20 +155,57 @@ export async function continueTurn(
       }),
     });
 
-    const clarification = clarificationFrom(runs);
+    // Terminal tools end the turn. Their text is recorded as an assistant message
+    // so history reads naturally on the next turn.
+    const end = (text: string) =>
+      newMessages.push({ role: "assistant", content: [{ type: "text", text }] as Anthropic.Beta.BetaTextBlockParam[] });
+
+    const clarification = successfulOutput<Clarification>(runs, "ask_clarification");
     if (clarification) {
-      // Record the question as an assistant message so history reads naturally on the next turn.
-      newMessages.push({ role: "assistant", content: [{ type: "text", text: clarification.question }] });
-      return finish("clarification", clarification.question, clarification);
+      const { question, options } = clarification;
+      end(question);
+      return finish("clarification", question, { clarification: { question, options } });
+    }
+    const proposal = successfulOutput<DeliveryDateProposal>(runs, PROPOSE);
+    if (proposal) {
+      const text = proposalText(proposal);
+      end(text);
+      return finish("proposal", text, { proposal });
     }
   }
 }
 
-function clarificationFrom(runs: ToolRun[]): Clarification | undefined {
-  const run = runs.find((r) => r.ok && isToolName(r.name) && TERMINAL_TOOLS.has(r.name));
-  if (!run) return undefined;
-  const { question, options } = run.output as { question: string; options: string[] };
-  return { question, options };
+const PROPOSE: ToolName = "propose_delivery_date_change";
+
+/**
+ * One proposal per turn, enforced here and not only in the prompt. A proposal
+ * next to a clarifying question is also rejected: it would be recorded as
+ * proposed in the history while the user only sees the question.
+ */
+function proposalConflict(toolUses: ToolUseBlock[]): string | undefined {
+  const terminal = toolUses.filter((t) => isToolName(t.name) && TERMINAL_TOOLS.has(t.name));
+  const proposals = terminal.filter((t) => t.name === PROPOSE).length;
+  if (proposals === 0 || terminal.length === 1) return undefined;
+  return proposals > 1
+    ? "Only one purchase order can be changed at a time. Nothing was proposed. Ask the user which single order to change."
+    : "Nothing was proposed, because you also asked a question. Wait for the user's answer first.";
+}
+
+function blockedRun(t: ToolUseBlock, message: string): ToolRun {
+  const output = { error: "not_allowed", message };
+  return { name: t.name, input: t.input, ok: false, output, errorCode: "not_allowed", durationMs: 0 };
+}
+
+/** Written by code from database values, so it can't claim the change was made. */
+function proposalText(p: DeliveryDateProposal): string {
+  return (
+    `Proposed change for ${p.po_number} (${p.supplier}): expected delivery from ${formatDate(p.old_date)} ` +
+    `to ${formatDate(p.new_date)}. Nothing has been changed yet. Click Confirm to apply it.`
+  );
+}
+
+function successfulOutput<T>(runs: ToolRun[], name: ToolName): T | undefined {
+  return runs.find((r) => r.ok && r.name === name)?.output as T | undefined;
 }
 
 function errorResult(toolUseId: string, message: string): ToolResultBlockParam {

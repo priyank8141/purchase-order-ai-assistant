@@ -68,9 +68,15 @@ describe("roles and tool definitions", () => {
     expect(names).not.toContain("get_payment_dues");
     expect(canUseTool("warehouse", "get_payment_dues")).toBe(false);
   });
-  it("accounts and admin receive every tool", () => {
+  it("admin receives every tool; accounts every read tool", () => {
     expect(toolDefinitionsForRole("accounts")).toHaveLength(8);
-    expect(toolDefinitionsForRole("admin")).toHaveLength(8);
+    expect(toolDefinitionsForRole("admin")).toHaveLength(9);
+  });
+  it("accounts never receives propose_delivery_date_change; warehouse and admin do", () => {
+    const has = (role: (typeof ROLES)[number]) =>
+      toolDefinitionsForRole(role).some((t) => t.name === "propose_delivery_date_change");
+    expect(ROLES.filter(has)).toEqual(["warehouse", "admin"]);
+    expect(canUseTool("accounts", "propose_delivery_date_change")).toBe(false);
   });
   it("definitions are object schemas with one cache breakpoint on the last tool", () => {
     for (const role of ROLES) {
