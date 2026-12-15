@@ -31,6 +31,7 @@ export function summarizeToolRun(run: ToolRun): string {
   if (o.resolved && typeof o.resolved === "object")
     parts.push(`resolved=${String((o.resolved as { name?: string }).name)}`);
   if (Array.isArray(o.candidates) && o.ambiguous) parts.push(`candidates=${o.candidates.length}`);
+  if (o.new_date) parts.push(`proposed ${String(o.po_number)}: ${String(o.old_date)} -> ${String(o.new_date)}`);
   if (o.asked) parts.push(`asked="${String(o.question)}"`);
   return parts.join(", ") || "ok";
 }

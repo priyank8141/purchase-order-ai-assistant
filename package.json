@@ -1,7 +1,7 @@
 {
   "name": "purchase-order-ai-assistant",
   "version": "1.0.0",
-  "description": "Open source demo: a purchase order AI assistant using Claude tool calling over a read-only Postgres with fake data",
+  "description": "Open source demo: a purchase order AI assistant using Claude tool calling over Postgres with fake data, read-only for the model, with human-approved writes",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

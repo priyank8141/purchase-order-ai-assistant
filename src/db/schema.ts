@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -11,6 +12,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -153,3 +155,56 @@ export const traces = pgTable(
   },
   (t) => [index("traces_created_idx").on(t.createdAt)],
 );
+
+// ---------------------------------------------------------------------------
+// Write actions: the agent proposes, a person confirms, code writes.
+// `po_id` is deliberately not a foreign key: `db:seed` truncates purchase_orders
+// with CASCADE, which would silently empty these tables too.
+// ---------------------------------------------------------------------------
+
+export const actionStatus = pgEnum("action_status", ["pending", "confirmed", "cancelled", "expired", "stale"]);
+
+export const pendingActions = pgTable(
+  "pending_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    actionType: text("action_type", { enum: ["change_delivery_date"] }).notNull(),
+    poId: integer("po_id").notNull(),
+    poNumber: text("po_number").notNull(),
+    oldValue: text("old_value").notNull(),
+    newValue: text("new_value").notNull(),
+    // null = the user gave no reason. Never filled in by the model on its own.
+    reason: text("reason"),
+    status: actionStatus("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    // Why a proposal ended without a write (stale, replaced by a newer one).
+    error: text("error"),
+  },
+  (t) => [
+    index("pending_actions_created_idx").on(t.createdAt),
+    // At most one open proposal per conversation, enforced by the database.
+    uniqueIndex("pending_actions_one_open_idx")
+      .on(t.conversationId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+/** Append-only record of every confirmed write. No foreign keys, so it outlives conversations and re-seeds. */
+export const auditLog = pgTable("audit_log", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Unique: one action can produce at most one write, whatever the code does.
+  actionId: uuid("action_id").notNull().unique(),
+  conversationId: uuid("conversation_id").notNull(),
+  role: userRole("role").notNull(),
+  poId: integer("po_id").notNull(),
+  poNumber: text("po_number").notNull(),
+  oldValue: text("old_value").notNull(),
+  newValue: text("new_value").notNull(),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

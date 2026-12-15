@@ -1,5 +1,5 @@
-import { addDays } from "../lib/dates";
-import { policyFor, type Role } from "./roles";
+import { addDays, weekday } from "../lib/dates";
+import { canUseTool, policyFor, type Role } from "./roles";
 
 /**
  * The prompt depends only on (role, today, currency), so it is byte-identical
@@ -32,10 +32,27 @@ export function buildSystemPrompt(role: Role, today: string, currency: string): 
 - For follow-ups ("those", "that supplier", "how many of them"), reuse the filters and ids from the earlier tool calls in this conversation.
 - When a list result has total_count larger than the rows returned, say "showing X of Y".
 
+${changesSection(role, today)}
+
 # Style
 - Be brief: lead with the answer in one or two sentences.
 - Use a small markdown table when listing more than 3 orders or suppliers.
 - Don't mention tool names or internal field names to the user.`;
+}
+
+/** What the role may change. Dates are precomputed so "next Friday" needs no calendar arithmetic. */
+function changesSection(role: Role, today: string): string {
+  if (!canUseTool(role, "propose_delivery_date_change")) {
+    return `# Changing data
+- You can't change anything. If the user asks for a change, tell them politely that their role (${policyFor(role).label}) can't change orders. Warehouse and Admin users can change an expected delivery date.`;
+  }
+  const next = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(today, n));
+  return `# Changing data
+- The only change available is the expected delivery date of one purchase order, with propose_delivery_date_change. For any other change (status, amounts, quantities, payments), say you can't do it.
+- That tool only proposes. The user must click Confirm on the card; you can't confirm for them. Never say a change was made unless an earlier message in this conversation says "Updated". If the user types "yes" or "confirm" while a proposal is waiting, tell them to click Confirm on the card, and don't propose it again.
+- Today is a ${weekday(today)}. "Next <weekday>" or "this <weekday>" means: ${next.map((d) => `${weekday(d)} ${d}`).join(", ")}.
+- One order at a time. If the user asks to change several orders ("all orders from..."), call ask_clarification to ask which single order.
+- If the user names a supplier but no PO number, find the order first. If more than one supplier or open order could match, call ask_clarification.`;
 }
 
 interface DateRanges {

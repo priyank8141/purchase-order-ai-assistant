@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatResponse } from "@/agent/chat";
-import { ROLE_POLICIES, ROLES, type Role } from "@/agent/roles";
+import { canUseTool, ROLE_POLICIES, ROLES, type Role } from "@/agent/roles";
 import { AssistantMessage } from "./AssistantMessage";
 
 const SUGGESTIONS = [
@@ -11,6 +11,9 @@ const SUGGESTIONS = [
   "Which supplier had the most late deliveries this quarter?",
   "What's the status of PO-2026-0042?",
 ];
+
+/** Only offered to roles that can propose changes. */
+const CHANGE_SUGGESTION = "Supplier says PO-2026-0225 will be 5 days late, update it";
 
 type Entry =
   { kind: "user"; text: string } | { kind: "assistant"; response: ChatResponse } | { kind: "error"; text: string };
@@ -61,6 +64,9 @@ export function Chat() {
     }
   }
 
+  const suggestions = canUseTool(role, "propose_delivery_date_change")
+    ? [...SUGGESTIONS, CHANGE_SUGGESTION]
+    : SUGGESTIONS;
   const lastAssistant = entries.findLastIndex((e) => e.kind === "assistant");
 
   return (
@@ -139,7 +145,7 @@ export function Chat() {
 
       <div className="sticky bottom-0 space-y-3 bg-zinc-50 pb-2 pt-2 dark:bg-zinc-950">
         <div className="flex flex-wrap gap-2">
-          {SUGGESTIONS.map((s) => (
+          {suggestions.map((s) => (
             <button
               key={s}
               type="button"

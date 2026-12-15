@@ -8,6 +8,7 @@ export const TOOL_NAMES = [
   "get_payment_dues",
   "get_delivery_summary",
   "ask_clarification",
+  "propose_delivery_date_change",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];

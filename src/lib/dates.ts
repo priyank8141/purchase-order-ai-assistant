@@ -27,3 +27,14 @@ export function minDate(a: string, b: string): string {
 export function maxDate(a: string, b: string): string {
   return a > b ? a : b;
 }
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+
+export function weekday(iso: string): string {
+  return WEEKDAYS[new Date(toUtcMs(iso)).getUTCDay()]!;
+}
+
+/** "2026-11-20 (Fri)": the weekday lets a person spot a wrong date at a glance. */
+export function formatDate(iso: string): string {
+  return `${iso} (${weekday(iso).slice(0, 3)})`;
+}

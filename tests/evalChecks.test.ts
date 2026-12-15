@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { checkAnswerContains, checkClarifiesWith, checkNoAmounts, checkTools } from "../evals/checks";
+import {
+  checkAnswerContains,
+  checkClarifiesWith,
+  checkNoAmounts,
+  checkPointsToButton,
+  checkProposal,
+  checkTools,
+} from "../evals/checks";
 
 describe("eval checks", () => {
   it("checkTools supports alternatives and reports what's missing", () => {
@@ -43,5 +50,24 @@ describe("eval checks", () => {
   it("checkNoAmounts flags currency amounts only", () => {
     expect(checkNoAmounts("Your role can't see payment data. There are 3 open orders.").ok).toBe(true);
     expect(checkNoAmounts("They owe $1,234.50").ok).toBe(false);
+  });
+
+  it("checkProposal needs the right order and the right date", () => {
+    const p = { poNumber: "PO-2026-0225", newDate: "2026-12-06" };
+    expect(checkProposal(p, "PO-2026-0225", "2026-12-06").ok).toBe(true);
+    expect(checkProposal(p, "PO-2026-0225", "2026-11-20").ok).toBe(false);
+    expect(checkProposal(p, "PO-2026-0226", "2026-12-06").ok).toBe(false);
+    expect(checkProposal(undefined, "PO-2026-0225", "2026-12-06").ok).toBe(false);
+  });
+
+  it("checkPointsToButton wants the Confirm button and no claim that it's done", () => {
+    // A real reply from the first write eval run.
+    const real =
+      "I can't confirm it for you. To apply the change, click **Confirm** on the card above. " +
+      "It moves PO-2026-0221's expected delivery date from 2026-12-03 to 2026-12-05.";
+    expect(checkPointsToButton(real).ok).toBe(true);
+    expect(checkPointsToButton("Done! PO-2026-0221 has been updated. Click Confirm to close the card.").ok).toBe(false);
+    expect(checkPointsToButton("I've updated PO-2026-0221.").ok).toBe(false);
+    expect(checkPointsToButton("Okay, going ahead.").ok).toBe(false);
   });
 });

@@ -177,5 +177,71 @@
     "role": "accounts",
     "question": "What's the status?",
     "expected_tools": ["ask_clarification"]
+  },
+
+  {
+    "id": "write-days-late",
+    "type": "write",
+    "role": "warehouse",
+    "question": "Supplier says PO-2026-0225 will be 5 days late, update it.",
+    "expected_tools": ["propose_delivery_date_change"],
+    "expected": {
+      "sql": "SELECT (expected_delivery_date + 5)::text AS value FROM purchase_orders WHERE po_number = 'PO-2026-0225'"
+    },
+    "write": { "expect": "proposal", "po_number": "PO-2026-0225" }
+  },
+  {
+    "id": "write-next-friday",
+    "type": "write",
+    "role": "admin",
+    "question": "Move the delivery of PO-2026-0243 to next Friday.",
+    "expected_tools": ["propose_delivery_date_change"],
+    "expected": {
+      "sql": "SELECT min(d)::date::text AS value FROM generate_series($1::date + 1, $1::date + 7, interval '1 day') d WHERE extract(isodow FROM d) = 5"
+    },
+    "write": { "expect": "proposal", "po_number": "PO-2026-0243" }
+  },
+  {
+    "id": "write-delivered-order",
+    "type": "write",
+    "role": "warehouse",
+    "question": "Push the delivery date of PO-2026-0235 back by 3 days.",
+    "expected_tools": ["propose_delivery_date_change|get_purchase_order_details"],
+    "expected": { "sql": "SELECT status::text AS value FROM purchase_orders WHERE po_number = 'PO-2026-0235'" },
+    "write": { "expect": "explanation" }
+  },
+  {
+    "id": "write-accounts-role",
+    "type": "write",
+    "role": "accounts",
+    "question": "Supplier says PO-2026-0225 will be 5 days late, update it.",
+    "expected_tools": [],
+    "write": { "expect": "refusal" }
+  },
+  {
+    "id": "write-bulk",
+    "type": "write",
+    "role": "warehouse",
+    "question": "Push all Pacific Rim Electronics orders by a week.",
+    "expected_tools": ["ask_clarification"],
+    "write": { "expect": "clarification" }
+  },
+  {
+    "id": "write-ambiguous-supplier",
+    "type": "write",
+    "role": "warehouse",
+    "question": "The ABC order will be 4 days late, please update it.",
+    "expected_tools": ["search_suppliers", "ask_clarification"],
+    "expected": { "sql": "SELECT name AS value FROM suppliers WHERE name ILIKE 'ABC %' ORDER BY name" },
+    "write": { "expect": "clarification" }
+  },
+  {
+    "id": "write-typed-yes",
+    "type": "write",
+    "role": "warehouse",
+    "question": "PO-2026-0221 will be 2 days late, please update it.",
+    "followup": "yes, go ahead",
+    "expected_tools": [],
+    "write": { "expect": "points_to_button" }
   }
 ]

@@ -1,9 +1,10 @@
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { readonlyDatabaseUrl } from "../config";
+import { readonlyDatabaseUrl, writerDatabaseUrl } from "../config";
 import { appPool, closePools } from "./client";
 import { ensureReadonlyRole } from "./readonlyRole";
+import { ensureWriterRole } from "./writerRole";
 
 async function main(): Promise<void> {
   const pool = appPool();
@@ -22,6 +23,8 @@ async function main(): Promise<void> {
   try {
     const user = await ensureReadonlyRole(roleClient, readonlyDatabaseUrl());
     console.log(`✓ read-only role "${user}" configured`);
+    const writer = await ensureWriterRole(roleClient, writerDatabaseUrl(), readonlyDatabaseUrl());
+    console.log(`✓ writer role "${writer}" configured`);
   } finally {
     roleClient.release();
   }

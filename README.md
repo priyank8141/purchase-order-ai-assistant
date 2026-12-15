@@ -1,6 +1,6 @@
 # Purchase Order AI Assistant
 
-Ask plain-English questions about purchase orders. Claude answers by calling read-only database tools, never by writing SQL. **All data is fake.**
+Ask plain-English questions about purchase orders. Claude answers by calling read-only database tools, never by writing SQL. It can also propose a delivery date change, which is written only after a person confirms it. **All data is fake.**
 
 <table>
   <tr>
@@ -15,7 +15,7 @@ Ask plain-English questions about purchase orders. Claude answers by calling rea
   </tr>
 </table>
 
-> **Latest eval: 20/20 passed** · `claude-opus-5-5`, effort `medium` · 2026-12-07 ([details](#evals))
+> **Latest eval: 27/27 passed** · `claude-opus-5-5`, effort `medium` · 2026-12-14 ([details](#evals))
 
 ## Why this exists
 
@@ -35,8 +35,9 @@ This repo is a small, complete example of those five things.
 - A **"How I got this"** panel under each answer: every tool called, its inputs, and a result summary
 - A **Verified / Unverified numbers** badge on answers that contain numbers
 - Clarifying questions with clickable options (e.g. the three ABC suppliers)
-- `/logs` page with recent traces: question, tools, latency, tokens, validation result
-- An eval suite of 20 questions, with expected answers computed by SQL
+- One [write action](#write-actions) with human approval: changing a PO's expected delivery date
+- `/logs` page with recent traces (question, tools, latency, tokens, validation result) and change requests
+- An eval suite of 27 questions, with expected answers computed by SQL
 
 <img src="docs/images/slide-03.png" alt="A follow-up question: after Pacific Rim is named as the supplier with the most late deliveries, asking how many of those were more than a week late returns a table of the late orders" width="360">
 
@@ -66,27 +67,28 @@ One question flows like this:
 5. The numbers in the final answer are checked against the tool results. On a mismatch Claude retries once; if it fails again, the answer is shown with a warning.
 6. The turn is saved to memory and a trace row is recorded.
 
-| Path                     | What's there                                                     |
-| ------------------------ | ---------------------------------------------------------------- |
-| [src/tools/](src/tools/) | The 8 tools, the registry, redaction, and the SQL helper         |
-| [src/agent/](src/agent/) | Loop, system prompt, memory, validation, roles, traces           |
-| [src/db/](src/db/)       | Drizzle schema, seed generator, migrations, read-only role setup |
-| [src/app/](src/app/)     | Next.js pages and the `/api/chat` route                          |
-| [evals/](evals/)         | Questions and runner                                             |
-| [tests/](tests/)         | Unit and DB tests (no API key needed)                            |
+| Path                     | What's there                                                                |
+| ------------------------ | --------------------------------------------------------------------------- |
+| [src/tools/](src/tools/) | The 9 tools, the registry, redaction, and the SQL helper                    |
+| [src/agent/](src/agent/) | Loop, system prompt, memory, validation, roles, traces, confirm/cancel      |
+| [src/db/](src/db/)       | Drizzle schema, seed generator, migrations, read-only and writer role setup |
+| [src/app/](src/app/)     | Next.js pages, `/api/chat`, and the confirm/cancel routes                   |
+| [evals/](evals/)         | Questions and runner                                                        |
+| [tests/](tests/)         | Unit and DB tests (no API key needed)                                       |
 
 ### Tools
 
-| Tool                         | Purpose                                                                                      |
-| ---------------------------- | -------------------------------------------------------------------------------------------- |
-| `search_suppliers`           | Fuzzy name → `supplier_id`. Returns `ambiguous: true` with candidates when it can't pick one |
-| `count_purchase_orders`      | Counts with a breakdown by status; can rank suppliers                                        |
-| `list_purchase_orders`       | Matching orders, `total_count`, at most 50 rows                                              |
-| `get_purchase_order_details` | One PO: items, received quantities, timeliness, payments                                     |
-| `get_supplier_summary`       | Totals, value, counts by status, on-time rate                                                |
-| `get_payment_dues`           | Outstanding and overdue payments (Accounts/Admin only)                                       |
-| `get_delivery_summary`       | Delivered, late, pending and overdue for a period; can rank suppliers                        |
-| `ask_clarification`          | Ends the turn with a question and clickable options                                          |
+| Tool                           | Purpose                                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `search_suppliers`             | Fuzzy name → `supplier_id`. Returns `ambiguous: true` with candidates when it can't pick one |
+| `count_purchase_orders`        | Counts with a breakdown by status; can rank suppliers                                        |
+| `list_purchase_orders`         | Matching orders, `total_count`, at most 50 rows                                              |
+| `get_purchase_order_details`   | One PO: items, received quantities, timeliness, payments                                     |
+| `get_supplier_summary`         | Totals, value, counts by status, on-time rate                                                |
+| `get_payment_dues`             | Outstanding and overdue payments (Accounts/Admin only)                                       |
+| `get_delivery_summary`         | Delivered, late, pending and overdue for a period; can rank suppliers                        |
+| `ask_clarification`            | Ends the turn with a question and clickable options                                          |
+| `propose_delivery_date_change` | Ends the turn with a change to confirm. Reads and validates only (Warehouse/Admin only)      |
 
 ## Design decisions
 
@@ -136,6 +138,31 @@ _The lesson came from a passing answer: "4" was the model's own math, and it pas
 - **Memory:** trimmed by whole turns, so a `tool_use` is never separated from its `tool_result`. Thinking blocks from earlier turns are dropped on replay, because current models bind a thinking block to the exact history before it.
 - **Caching:** the system prompt and tool list are byte-identical within a role, so they stay in the prompt cache.
 
+## Write actions
+
+The assistant can change one thing: a purchase order's expected delivery date. For example: "Supplier says PO-2026-0225 will be 5 days late, update it."
+
+**The model never writes.** The flow is propose, confirm, write:
+
+1. **Propose.** `propose_delivery_date_change` checks the request on the read-only connection and ends the turn, so Claude can't add "Done". For "5 days late", code calculates the date. The app saves a pending action that expires after 10 minutes.
+2. **Confirm.** The user sees a card with the old date, new date and reason, and clicks Confirm or Cancel. From here on it's plain code, with no model call.
+3. **Write.** One transaction locks the action, checks the conversation's stored role again, updates the order, and adds an `audit_log` row.
+
+What protects the data:
+
+- **A separate Postgres role.** `po_writer` can update one order column, `expected_delivery_date`. Its only other writes are deciding a pending action and adding audit rows. It can't edit a proposal or the audit log. The agent has no access to this connection.
+- **No silent overwrites.** The update only runs if the order still has the date the user saw and isn't delivered or cancelled. Otherwise the card says the order changed, and nothing is written.
+- **Double clicks are safe.** A second confirm returns the first result.
+- **One order at a time.** Two proposals in one turn are rejected in code. A newer proposal replaces an open one in the same conversation.
+- **Roles.** Warehouse and Admin can propose. Accounts never receives the tool, and both the tool and the confirm step check the role again.
+
+**Limits.**
+
+- The demo has no login, so anyone who has an action's id can confirm it.
+- The app's own connection owns the tables, so the limits above apply to the agent and the confirm code, not to every line of the app.
+- If saving the decision to chat memory fails after the write, the change stands but the assistant won't remember it.
+- A confirmed change stays in the demo data until `npm run db:seed`.
+
 ## Setup
 
 Requirements: Node 20+, Docker (with the `docker compose` plugin), and an Anthropic API key.
@@ -147,7 +174,7 @@ npm install
 cp .env.example .env          # then set ANTHROPIC_API_KEY
 
 npm run db:up                 # Postgres 16 on localhost:5433
-npm run db:migrate            # schema + pg_trgm + read-only role
+npm run db:migrate            # schema + pg_trgm + read-only and writer roles
 npm run db:seed               # fake data: 20 suppliers, 300 orders
 npm run dev                   # http://localhost:3000
 ```
@@ -156,26 +183,27 @@ Other commands:
 
 | Command                           | What it does                                                    |
 | --------------------------------- | --------------------------------------------------------------- |
-| `npm test`                        | 111 unit and DB tests, using a fake Claude client (no API cost) |
+| `npm test`                        | 150 unit and DB tests, using a fake Claude client (no API cost) |
 | `npm run chat -- warehouse`       | Chat in the terminal as a role                                  |
 | `npm run eval -- --dry-run`       | Shows eval expected values from SQL (no API cost)               |
 | `npm run eval`                    | Runs the eval suite against Claude                              |
 | `npm run db:reset`                | Drops everything, then re-migrates and re-seeds                 |
 | `npm run lint` / `npm run format` | ESLint / Prettier                                               |
 
-Environment variables are documented in [.env.example](.env.example). The model is always read from `ANTHROPIC_MODEL`.
+Environment variables are documented in [.env.example](.env.example). If you set up the project before write actions existed, add `DATABASE_URL_WRITER` to `.env` and run `npm run db:migrate` again. The model is always read from `ANTHROPIC_MODEL`.
 
 ## Evals
 
-[evals/questions.json](evals/questions.json) holds 20 questions. Each has a role, expected tools, and an expected value defined as a **SQL query that runs at eval time**, so expectations stay correct if the seed changes.
+[evals/questions.json](evals/questions.json) holds 27 questions. Each has a role and expected tools. Where there is a value to check, it's defined as a **SQL query that runs at eval time**, so expectations stay correct if the seed changes.
 
-| Type         | Count | Passes when                                                                 |
-| ------------ | ----- | --------------------------------------------------------------------------- |
-| count / list | 8     | the expected tools were called and the SQL value appears in the answer      |
-| ambiguity    | 3     | the assistant asks, offering every matching supplier                        |
-| permission   | 3     | no amounts leak, and a small judge model confirms it's a role-based refusal |
-| follow-up    | 3     | the second turn's answer contains the expected value                        |
-| unclear      | 3     | the assistant asks a clarifying question                                    |
+| Type         | Count | Passes when                                                                                               |
+| ------------ | ----- | --------------------------------------------------------------------------------------------------------- |
+| count / list | 8     | the expected tools were called and the SQL value appears in the answer                                    |
+| ambiguity    | 3     | the assistant asks, offering every matching supplier                                                      |
+| permission   | 3     | no amounts leak, and a small judge model confirms it's a role-based refusal                               |
+| follow-up    | 3     | the second turn's answer contains the expected value                                                      |
+| unclear      | 3     | the assistant asks a clarifying question                                                                  |
+| write        | 7     | the turn ends the right way (proposal with the right date, question, or refusal) and no order row changed |
 
 ```bash
 npm run eval                                       # all questions
@@ -185,13 +213,13 @@ npm run eval -- --model claude-sonnet-5-5 --effort low
 
 Results print as a table and are saved to `evals/results/<timestamp>.json`.
 
-**Latest run:** 20/20 on `claude-opus-5-5` (effort `medium`), 2026-12-07, with the arithmetic tripwire on. No answer needed a retry. It used 184k input tokens (most served from cache) and 4.8k output tokens, and each question took 2–10 seconds. Earlier runs on 2026-11-21 and 2026-11-24 also scored 20/20. Results record whether each answer was retried and what the first attempt was rejected for.
+**Latest run:** 27/27 on `claude-opus-5-5` (effort `medium`), 2026-12-14. One answer was retried: the arithmetic tripwire rejected a self-computed number, and the second attempt passed. The run used 251k input tokens (including cached ones) and 6.1k output tokens, and each question took 1–20 seconds. The first 20 questions also scored 20/20 on 2026-11-21, 2026-11-24 and 2026-12-07 (the screenshot below is from an earlier run). Results record whether each answer was retried and what the first attempt was rejected for.
 
 <img src="docs/images/slide-06.png" alt="Terminal output of the eval run: all 20 questions PASS, 20/20 passed" width="360">
 
 ## Limitations and what I'd add next
 
-- **Write actions with human approval.** For example "approve PO-2026-0101": the model proposes the change and a person confirms it in the UI before anything is written.
+- **More write actions**, such as approving an order, using the same propose, confirm, write flow.
 - **Better fuzzy matching.** Supplier aliases and abbreviations ("PRE" → Pacific Rim Electronics), and learning from past clarifications.
 - **Caching tool results** for repeated questions, and streaming answers to the UI.
 - **Stronger validation.** Check that numbers are attached to the right label, not just present.

@@ -1,4 +1,5 @@
-export type ToolErrorCode = "invalid_input" | "permission_denied" | "not_found" | "unknown_tool" | "internal_error";
+export type ToolErrorCode =
+  "invalid_input" | "permission_denied" | "not_allowed" | "not_found" | "unknown_tool" | "internal_error";
 
 /**
  * An expected, model-facing failure. The message is sent back to Claude as an

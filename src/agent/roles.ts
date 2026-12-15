@@ -15,6 +15,7 @@ export interface RolePolicy {
 }
 
 const WAREHOUSE_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((t) => t !== "get_payment_dues");
+const ACCOUNTS_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((t) => t !== "propose_delivery_date_change");
 
 export const ROLE_POLICIES: Record<Role, RolePolicy> = {
   warehouse: {
@@ -27,12 +28,11 @@ export const ROLE_POLICIES: Record<Role, RolePolicy> = {
   accounts: {
     label: "Accounts",
     description: "Everything, including amounts and payments.",
-    tools: TOOL_NAMES,
+    tools: ACCOUNTS_TOOLS,
     canSeeAmounts: true,
     canSeePayments: true,
   },
-  // Same data access as accounts today; kept separate so admin-only features
-  // (e.g. write tools with approval) have a home later.
+  // Same data access as accounts, and can also propose and confirm delivery date changes.
   admin: {
     label: "Admin",
     description: "Everything.",
